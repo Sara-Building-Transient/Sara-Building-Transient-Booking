@@ -8,6 +8,7 @@ import { timelineKeys } from "@/lib/timeline/timeline.queries";
 import {
 	createExpense,
 	deleteLedgerTransaction,
+	editCharge,
 	generateUtilityPayments,
 	payExpense,
 	payExpenses,
@@ -16,6 +17,7 @@ import {
 import { ledgerKeys } from "./ledger.queries";
 import type {
 	createExpenseSchema,
+	EditChargeInput,
 	generateUtilityPaymentsSchema,
 	payExpensesBulkSchema,
 	payExpensesSchema,
@@ -90,6 +92,14 @@ export const ledgerMutations = {
 			mutationFn: (
 				input: Parameters<typeof deleteLedgerTransaction>[0]["data"],
 			) => deleteLedgerTransaction({ data: input }),
+			onSuccess: () => {
+				return invalidateLedger(queryClient, bookingId);
+			},
+		}),
+
+	editCharge: (queryClient: QueryClient, bookingId: number) =>
+		mutationOptions({
+			mutationFn: (input: EditChargeInput) => editCharge({ data: input }),
 			onSuccess: () => {
 				return invalidateLedger(queryClient, bookingId);
 			},

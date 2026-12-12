@@ -10,17 +10,21 @@ import {
 } from "@/lib/bookings/monthly-billing-periods";
 import { sessionMiddleware } from "@/lib/require-admin";
 import {
+	assertCanEditCharge,
+	buildChargeChanges,
 	type DbClient,
 	getBookingForLedger,
 	getLedgerTransactionWithBooking,
 	isProtectedLedgerTransaction,
 	normalizeReferenceNumber,
 	paidStamp,
+	pickFields,
 	syncBookingPaymentStatus,
 } from "./ledger.helpers";
 import {
 	createExpenseSchema,
 	deleteLedgerTransactionSchema,
+	editChargeSchema,
 	generateUtilityPaymentsSchema,
 	getLedgerDetailsSchema,
 	getLedgerTransactionsSchema,
@@ -435,4 +439,56 @@ export const deleteLedgerTransaction = createServerFn({ method: "POST" })
 		});
 
 		return deleted;
+	});
+
+export const editCharge = createServerFn({ method: "POST" })
+	.middleware([sessionMiddleware()])
+	.validator(editChargeSchema)
+	.handler(async ({ data, context }) => {
+		const isAdmin = context.session.user.role === "admin";
+
+		// First read: only to learn which booking to lock.
+		const { transaction: found } = await getLedgerTransactionWithBooking(
+			data.id,
+			db,
+		);
+
+		return db.transaction(async (tx) => {
+			await lockBookingLedger(tx, found.bookingId);
+
+			// Second read, under the lock: this is the true "before" state.
+			const { transaction: line, bookingStatus } =
+				await getLedgerTransactionWithBooking(data.id, tx);
+
+			assertCanEditCharge({ line, bookingStatus, isAdmin, input: data });
+
+			const changes = buildChargeChanges(line, data);
+			const changedKeys = Object.keys(changes);
+			if (changedKeys.length === 0) {
+				throw new Error("Nothing changed");
+			}
+
+			const [updated] = await tx
+				.update(ledgerTransactions)
+				.set({
+					...changes,
+					updatedAt: sql`now()`,
+					updatedBy: context.session.user.id,
+				})
+				.where(eq(ledgerTransactions.id, line.id))
+				.returning();
+
+			await writeAudit(tx, {
+				entityType: "CHARGE",
+				entityId: line.id,
+				action: "EDIT",
+				before: pickFields(line, changedKeys),
+				after: pickFields(updated, changedKeys),
+				reason: data.reason || null,
+				userId: context.session.user.id,
+			});
+
+			await syncBookingPaymentStatus(line.bookingId, tx);
+			return updated;
+		});
 	});

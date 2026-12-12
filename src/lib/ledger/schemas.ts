@@ -6,6 +6,15 @@ import {
 	utilityTypeEnum,
 } from "@/db/schema/enums";
 
+export const EDITABLE_CHARGE_FIELDS = [
+	"amount",
+	"description",
+	"utilityType",
+	"paymentMethod",
+	"referenceNumber",
+	"paidAt",
+] as const;
+
 export const ledgerTransactionCategorySchema = z.enum(
 	ledgerTransactionCategoryEnum.enumValues,
 );
@@ -224,6 +233,38 @@ export const payExpensesSchema = z.object({
 	bookingId: z.number().int().positive(),
 	items: z.array(payExpenseItemSchema).min(1, "At least one item is required"),
 });
+
+export const editChargeSchema = z
+	.object({
+		id: z.number().int().positive(),
+		amount: z.number().positive("Amount must be greater than zero").optional(),
+		description: z.string().trim().min(1, "Description is required").optional(),
+		utilityType: utilityTypeSchema.optional(),
+		paymentMethod: paymentMethodSchema.optional(),
+		referenceNumber: z.string().optional(),
+		paidAt: z.iso.datetime({ offset: true }).optional(),
+		reason: z.string().trim().optional(),
+	})
+	.superRefine((data, ctx) => {
+		const hasChange = EDITABLE_CHARGE_FIELDS.some(
+			(key) => data[key] !== undefined,
+		);
+		if (!hasChange) {
+			ctx.addIssue({ code: "custom", message: "Nothing to change", path: [] });
+		}
+
+		if (data.paymentMethod) {
+			paymentReferenceRefine(
+				{
+					paymentMethod: data.paymentMethod,
+					referenceNumber: data.referenceNumber,
+				},
+				ctx,
+			);
+		}
+	});
+
+export type EditChargeInput = z.infer<typeof editChargeSchema>;
 
 export const payExpensesBulkSchema = z
 	.object({
